@@ -7,9 +7,26 @@ bad() { printf '  FAIL  %s\n' "$1"; fails=$((fails + 1)); }
 echo "Package"
 if pacman -Q monitor-t2 >/dev/null 2>&1; then ok "$(pacman -Q monitor-t2)"; else bad "monitor-t2 is not installed (run: makepkg -si)"; fi
 
-echo "Apple SMC (applesmc_t2)"
+echo "Apple SMC driver"
 smc=$(ls /sys/class/hwmon/hwmon*/device/fan1_manual 2>/dev/null | head -n 1)
-if [ -n "$smc" ]; then ok "fan controls found: $smc"; else bad "no fan1_manual file: the kernel driver is not loaded or this is not an Apple SMC"; fi
+if [ -n "$smc" ]; then
+    ok "applesmc / applesmc_t2 (kernel up to 7.2): $smc"
+else
+    for h in /sys/class/hwmon/hwmon*; do
+        if [ "$(cat "$h/name" 2>/dev/null)" = macsmc_hwmon ]; then smc=$h; fi
+    done
+    if [ -n "$smc" ]; then
+        ok "macsmc_hwmon (kernel 7.3 and later): $smc"
+        if [ "$(cat /sys/module/macsmc_hwmon/parameters/fan_control 2>/dev/null)" = Y ]; then
+            ok "fan control enabled (macsmc_hwmon.fan_control=Y)"
+        else
+            echo "  WARN  fan control is off in the kernel: fans stay automatic until you run"
+            echo "        echo 1 | sudo tee /sys/module/macsmc_hwmon/parameters/fan_control"
+        fi
+    else
+        bad "no Apple SMC hwmon driver found (applesmc_t2 or macsmc_hwmon): no fans, no SMC watts"
+    fi
+fi
 
 echo "Root helper"
 [ "$(systemctl is-active monitor-t2-fand 2>/dev/null)" = active ] && ok "monitor-t2-fand is active" || bad "monitor-t2-fand is not active"

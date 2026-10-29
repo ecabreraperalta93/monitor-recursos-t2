@@ -2,6 +2,7 @@
 import glob
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -55,10 +56,36 @@ def human(n, rate=False):
         n /= 1024
 
 
-def smc_dir():
+SMC_POWER_KEYS = ("PSTR", "PDTR", "PCPT", "PCPC", "PCPG", "PPBR")
+
+
+def key_of(label):
+    """SMC key of a sensor label: 'TC1C' (applesmc) or 'CPU Core 1 ... (TC1C)' (macsmc_hwmon)."""
+    m = re.search(r"\((\w{4})\)\s*$", label or "")
+    return m.group(1) if m else (label or "")
+
+
+def find_smc():
+    """(directory, kind) of the Apple SMC sensors.
+
+    kind 'applesmc': applesmc / applesmc_t2 (kernels up to 7.2), files under hwmon*/device/ with fan*_manual.
+    kind 'macsmc': macsmc_hwmon (kernel 7.3 and later), files directly in the hwmon directory, fan*_target.
+    """
     for p in glob.glob("/sys/class/hwmon/hwmon*/device/fan1_input"):
-        return os.path.dirname(p)
-    return None
+        return os.path.dirname(p), "applesmc"
+    for h in sorted(glob.glob("/sys/class/hwmon/hwmon*")):
+        if rd(f"{h}/name") == "macsmc_hwmon":
+            return h, "macsmc"
+    return None, None
+
+
+def smc_dir():
+    return find_smc()[0]
+
+
+def supplies(kind):
+    """Power-supply directories of a given type ('Battery' or 'Mains')."""
+    return [d for d in sorted(glob.glob("/sys/class/power_supply/*")) if rd(f"{d}/type") == kind]
 
 
 def category(key):
@@ -108,7 +135,7 @@ class Sampler:
         self.snap = {}
         self.h = {k: deque([0.0] * HIST, maxlen=HIST) for k in (
             "cpu", "cpu_user", "cpu_sys", "gpu", "ram", "down", "up", "disk_r", "disk_w", "cpu_temp", "power")}
-        self.smc = smc_dir()
+        self.smc, self.kind = find_smc()
         self._net = psutil.net_io_counters()
         self._dio = psutil.disk_io_counters()
         self._t = time.time()
@@ -134,8 +161,36 @@ class Sampler:
             v = rd_int(f"{self.smc}/temp{i}_input")
             if v is None or v <= 1000:
                 continue
-            out.append((lab, v / 1000.0))
+            key = key_of(lab)
+            if key != lab:  # macsmc_hwmon labels are descriptions: keep them as names for keys we do not translate
+                SMC_NAMES.setdefault(key, re.sub(r"\s*\(\w{4}\)\s*$", "", lab))
+            out.append((key, v / 1000.0))
         return out
+
+    def _smc_power(self):
+        """SMC power readings (W) by key. macsmc_hwmon exposes them to everybody; applesmc needs the root helper."""
+        out = {}
+        if self.kind != "macsmc":
+            return out
+        for f in glob.glob(f"{self.smc}/power*_label"):
+            key = key_of(rd(f))
+            if key in SMC_POWER_KEYS:
+                v = rd_int(f.replace("_label", "_input"))
+                if v is not None and 0 <= v < 400e6:
+                    out[key] = round(v / 1e6, 2)
+        return out
+
+    @staticmethod
+    def _ac():
+        """(online, input watts) of the charger."""
+        for d in supplies("Mains"):
+            pw = rd_int(f"{d}/power_now")
+            if pw is None:
+                v, c = rd_int(f"{d}/voltage_now"), rd_int(f"{d}/current_now")
+                pw = v * c / 1e6 if v is not None and c is not None else None
+            return rd(f"{d}/online") == "1", (pw / 1e6 if pw is not None else None)
+        b = psutil.sensors_battery()
+        return bool(b and b.power_plugged), None
 
     def _fans(self):
         out = []
@@ -180,7 +235,7 @@ class Sampler:
         return None
 
     def _battery(self):
-        base = next(iter(glob.glob("/sys/class/power_supply/BAT*")), None)
+        base = next(iter(supplies("Battery")), None) or next(iter(glob.glob("/sys/class/power_supply/BAT*")), None)
         if not base:
             return None
         cap = rd_int(f"{base}/capacity", 0)
@@ -192,15 +247,19 @@ class Sampler:
         pw = rd_int(f"{base}/power_now")
         watts = pw / 1e6 if pw is not None else abs(volt * cur)
         b = psutil.sensors_battery()
-        ac = bool(b and b.power_plugged)
+        ac, _ac_w = self._ac()
         status = rd(f"{base}/status", "")
+        tte, ttf = rd_int(f"{base}/time_to_empty_now", 0) or 0, rd_int(f"{base}/time_to_full_now", 0) or 0
+        secs = tte if status == "Discharging" and tte > 0 else ttf if status == "Charging" and ttf > 0 else None
         # `capacity` is relative to the design capacity; use charge_now / charge_full like KDE and UPower
         pct = 100.0 * now_c / full if now_c and full else cap
         if status == "Full":
             pct = 100.0
         return {
-            "percent": max(0.0, min(pct, 100.0)), "ac": ac, "status": status, "full_state": status == "Full",
-            "charging": status == "Charging", "secs": b.secsleft if b and b.secsleft > 0 else None,
+            "percent": max(0.0, min(pct, 100.0)), "ac": ac, "status": status, "full_state": status == "Full" or (status == "Not charging" and ac),
+            "charging": status == "Charging",
+            "secs": secs or (b.secsleft if b and b.secsleft > 0 else None),
+            "health_text": rd(f"{base}/health"),
             "health": 100.0 * full / design if full and design else None,
             "cycles": rd_int(f"{base}/cycle_count"), "volt": volt, "amps": abs(cur), "watts": watts,
             "temp": (rd_int(f"{base}/temp", 0) / 10.0) if rd(f"{base}/temp") else None,
@@ -270,7 +329,7 @@ class Sampler:
                     ip = a.address
         gpu = self._gpu()
         bat = self._battery()
-        power = self._power(gpu, bat, fand({"cmd": "power"}, timeout=0.8))
+        power = self._power(gpu, bat, fand({"cmd": "power"}, timeout=0.8), self._smc_power(), self._ac()[1])
         power["apps"] = self._apps(power, gpu, cpu_groups, ncpu, now)
         disk = psutil.disk_usage("/")
         part = next((p for p in psutil.disk_partitions() if p.mountpoint == "/"), None)
@@ -297,14 +356,15 @@ class Sampler:
         return snap
 
     @staticmethod
-    def _power(gpu, bat, d):
+    def _power(gpu, bat, d, direct=None, ac_w=None):
         """Watts per source. Values missing on this machine stay None (the UI shows a dash).
 
         SMC keys (PSTR, PDTR, ...) and RAPL counters need root, so they come from the monitor-t2-fand daemon;
         the dGPU (amdgpu hwmon) and the battery (voltage x current) are read directly.
         """
         d = d if d and d.get("ok") else {}
-        smc, rapl = d.get("smc", {}), d.get("rapl", {})
+        smc, rapl = dict(d.get("smc", {})), d.get("rapl", {})
+        smc.update(direct or {})  # readings that need no root (macsmc_hwmon) win over the helper's
         batt_w = None
         if bat:
             batt_w = bat["watts"] if bat["charging"] else -bat["watts"] if bat["status"] == "Discharging" else 0.0
@@ -313,7 +373,7 @@ class Sampler:
         if system is None and batt_w is not None and batt_w < 0:  # running on battery: its draw is the system power
             system, src = -batt_w, "batería"
         return {
-            "daemon": bool(d), "system": system, "system_src": src, "dc_in": smc.get("PDTR"),
+            "daemon": bool(d), "system": system, "system_src": src, "dc_in": smc.get("PDTR", ac_w),
             "cpu_pkg": smc.get("PCPT", rapl.get("package")), "cpu_cores": smc.get("PCPC", rapl.get("core")),
             "cpu_igpu": smc.get("PCPG", rapl.get("uncore")), "dram": rapl.get("dram"),
             "gpu": gpu.get("power") if gpu else None,

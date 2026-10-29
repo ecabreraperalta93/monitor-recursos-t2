@@ -5,11 +5,13 @@ Listens on a unix socket; only members of group `wheel` (or root) may talk to it
 Requests are strict JSON; RPM is always clamped to the fan's min/max reported by the SMC.
 On exit fans are returned to automatic (firmware) control; if the CPU gets too hot they are forced to max.
 """
+import errno
 import glob
 import grp
 import json
 import os
 import pwd
+import re
 import signal
 import socket
 import socketserver
@@ -26,13 +28,28 @@ LOCK = threading.Lock()
 STATE = {}  # fan id -> {"mode": auto|manual|curve, "rpm": int, "curve": {...}}
 
 
-def find_dir():
+def find_smc():
+    """(directory, kind) of the Apple SMC sensors.
+
+    'applesmc': applesmc / applesmc_t2 (kernels up to 7.2): hwmon*/device/fan*_manual + fan*_output.
+    'macsmc': macsmc_hwmon (kernel 7.3 and later): fan*_target in the hwmon directory; writing a speed between
+    fan*_min and fan*_max switches the fan to manual, writing 0 gives it back to the firmware. The driver only
+    accepts writes when its `fan_control` module parameter is on.
+    """
     for p in glob.glob("/sys/class/hwmon/hwmon*/device/fan1_manual"):
-        return os.path.dirname(p)
-    return None
+        return os.path.dirname(p), "applesmc"
+    for h in sorted(glob.glob("/sys/class/hwmon/hwmon*")):
+        if rd(f"{h}/name") == "macsmc_hwmon" and os.path.exists(f"{h}/fan1_target"):
+            return h, "macsmc"
+    return None, None
 
 
-SMC = find_dir()
+def key_of(label):
+    m = re.search(r"\((\w{4})\)\s*$", label or "")
+    return m.group(1) if m else (label or "")
+
+
+FAN_CONTROL_PARAM = "/sys/module/macsmc_hwmon/parameters/fan_control"
 
 
 def rd(path, default=None):
@@ -46,6 +63,9 @@ def rd(path, default=None):
 def wr(path, value):
     with open(path, "w") as f:
         f.write(str(value))
+
+
+SMC, KIND = find_smc()
 
 
 def fans():
@@ -63,8 +83,8 @@ def limits(i):
 def cpu_temp():
     vals = []
     for n in range(1, 80):
-        lab = rd(f"{SMC}/temp{n}_label")
-        if lab is None and not os.path.exists(f"{SMC}/temp{n}_input"):
+        lab = key_of(rd(f"{SMC}/temp{n}_label"))
+        if not lab and not os.path.exists(f"{SMC}/temp{n}_input"):
             break
         if lab and lab.startswith("TC") and lab.endswith("C") and len(lab) == 4:
             try:
@@ -78,7 +98,7 @@ def cpu_temp():
 
 def set_auto(i):
     try:
-        wr(f"{SMC}/fan{i}_manual", 0)
+        wr(f"{SMC}/fan{i}_target" if KIND == "macsmc" else f"{SMC}/fan{i}_manual", 0)
     except OSError:
         pass
     STATE[i] = {"mode": "auto"}
@@ -87,8 +107,11 @@ def set_auto(i):
 def set_rpm(i, rpm):
     lo, hi = limits(i)
     rpm = max(lo, min(hi, int(rpm)))
-    wr(f"{SMC}/fan{i}_manual", 1)
-    wr(f"{SMC}/fan{i}_output", rpm)
+    if KIND == "macsmc":
+        wr(f"{SMC}/fan{i}_target", rpm)
+    else:
+        wr(f"{SMC}/fan{i}_manual", 1)
+        wr(f"{SMC}/fan{i}_output", rpm)
     return rpm
 
 
@@ -169,8 +192,20 @@ def rapl_domains():
     return out
 
 
+def smc_power_hwmon():
+    """SMC power keys from macsmc_hwmon (power*_label ends in '(KEY)', power*_input is in microwatts)."""
+    out = {}
+    for f in glob.glob(f"{SMC}/power*_label"):
+        key = key_of(rd(f))
+        if key in SMC_POWER_KEYS:
+            v = rd(f.replace("_label", "_input"))
+            if v and v.isdigit() and int(v) < 400e6:
+                out[key] = round(int(v) / 1e6, 2)
+    return out
+
+
 def power_loop():
-    index = smc_power_index()
+    index = smc_power_index() if KIND == "applesmc" else {}
     wanted = {k: index[k] for k in SMC_POWER_KEYS if k in index}
     domains = rapl_domains()
     last = {}
@@ -190,6 +225,8 @@ def power_loop():
                 if t0 > pt:
                     rapl[key] = de / 1e6 / (t0 - pt)
             last[key] = (e, t0)
+        if KIND == "macsmc":
+            smc = smc_power_hwmon()
         for key, i in wanted.items():
             try:
                 v = smc_read_index(i)
@@ -209,8 +246,10 @@ def status():
     for i in fans():
         lo, hi = limits(i)
         res.append({"id": i, "min": lo, "max": hi, "rpm": int(rd(f"{SMC}/fan{i}_input", 0)),
-                    "manual": rd(f"{SMC}/fan{i}_manual") == "1", "state": STATE.get(i, {"mode": "auto"})})
-    return {"ok": True, "fans": res, "cpu_temp": cpu_temp(), "turbo": turbo_enabled()}
+                    "manual": (STATE.get(i, {}).get("mode", "auto") != "auto") if KIND == "macsmc"
+                    else rd(f"{SMC}/fan{i}_manual") == "1", "state": STATE.get(i, {"mode": "auto"})})
+    return {"ok": True, "fans": res, "cpu_temp": cpu_temp(), "turbo": turbo_enabled(), "kind": KIND,
+            "fan_control": (rd(FAN_CONTROL_PARAM) == "Y") if KIND == "macsmc" else bool(res)}
 
 
 def handle(req):
@@ -248,7 +287,12 @@ def handle(req):
                 rpm = req.get("rpm")
                 if not isinstance(rpm, (int, float)):
                     return {"ok": False, "error": "bad rpm"}
-                STATE[i] = {"mode": "manual", "rpm": set_rpm(i, rpm)}
+                try:
+                    STATE[i] = {"mode": "manual", "rpm": set_rpm(i, rpm)}
+                except OSError as e:
+                    if KIND == "macsmc" and e.errno in (errno.EOPNOTSUPP, errno.EPERM, errno.EACCES):
+                        return {"ok": False, "error": "fan_control_off"}
+                    return {"ok": False, "error": str(e)[:60]}
             else:
                 c = req.get("curve", {})
                 try:
@@ -329,9 +373,8 @@ def shutdown(*_):
 
 
 def main():
-    if not SMC:
-        print("monitor-t2-fand: no applesmc fan interface found", file=sys.stderr)
-        sys.exit(1)
+    if not SMC:  # keep running anyway: CPU Turbo and RAPL watts do not need the SMC
+        print("monitor-t2-fand: no Apple SMC fan interface found (no fan control, no SMC watts)", file=sys.stderr)
     os.makedirs(SOCK_DIR, exist_ok=True)
     try:
         os.unlink(SOCK)

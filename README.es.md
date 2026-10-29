@@ -6,7 +6,7 @@ English: [README.md](README.md)
 
 > Proyecto independiente, escrito desde cero. Se inspira en el aspecto de monitores de barra de macOS de código abierto como [Stats](https://github.com/exelban/stats) (MIT), pero no contiene su código ni sus gráficos y no tiene relación con ellos.
 
-**Estado: probado en un solo equipo** - MacBookPro16,1 (16", 2019), CachyOS x86_64, kernel `7.2.9-2-cachyos`, KDE Plasma 6.7 en Wayland, octubre de 2026. Lo que no se verificó está en [Lo que se probó y lo que no](#lo-que-se-probó-y-lo-que-no).
+**Estado: probado en un solo equipo** - MacBookPro16,1 (16", 2019), CachyOS x86_64, kernels `7.2.9-2-cachyos` y `7.3.0-4-cachyos`, KDE Plasma 6.7 en Wayland, octubre de 2026. Lo que no se verificó está en [Lo que se probó y lo que no](#lo-que-se-probó-y-lo-que-no).
 
 ## Qué incluye
 
@@ -30,7 +30,7 @@ Linux no tiene un medidor de consumo por proceso. La app reparte los vatios medi
 
 ## Requisitos
 
-- Un Mac con **chip T2** y el controlador de kernel de t2linux `applesmc_t2` cargado (da los archivos de ventiladores, temperaturas y potencia en `/sys/class/hwmon/*/device/`).
+- Un Mac con **chip T2** y un controlador del SMC de Apple en el kernel: `applesmc_t2` (kernels de t2linux hasta el 7.2) o `macsmc_hwmon` (incluido en el propio kernel desde el 7.3). Cualquiera de los dos da los archivos de ventiladores, temperaturas y potencia en `/sys/class/hwmon/`; la app detecta cuál tienes.
 - **Arch Linux o derivadas** (el paquete es un `PKGBUILD`): CachyOS, EndeavourOS, Manjaro...
 - **KDE Plasma** en Wayland (los iconos usan el protocolo StatusNotifierItem; los popups usan `gtk-layer-shell`).
 - Dependencias que instala `makepkg`: `python`, `python-gobject`, `python-cairo`, `python-psutil`, `gtk3`, `gtk-layer-shell`, `systemd`.
@@ -40,7 +40,7 @@ Linux no tiene un medidor de consumo por proceso. La app reparte los vatios medi
 | Sistema | Qué esperar | Probado |
 | --- | --- | --- |
 | MacBookPro16,1 + CachyOS + KDE Wayland | Todo lo anterior | Sí |
-| Otros Mac con T2 (mismo `applesmc_t2`) | Probablemente todo; los nombres de sensores están escritos para el 16,1 y las claves desconocidas salen sin traducir | No |
+| Otros Mac con T2 (mismos controladores del SMC) | Probablemente todo; los nombres de sensores están escritos para el 16,1 y las claves desconocidas salen sin traducir | No |
 | Mac Intel sin T2 (`applesmc` estándar) | Mismos nombres de archivo, así que podría funcionar | No |
 | PC que no son Apple | El monitor básico (CPU, RAM, disco, red, batería, GPU AMD) probablemente funcione, pero el servicio root se cierra sin el SMC de Apple: sin ventiladores ni vatios | No |
 | GNOME | La bandeja necesita una extensión AppIndicator; los popups no se anclan | No |
@@ -87,6 +87,16 @@ Los ventiladores, las claves de potencia del SMC y los contadores de energía RA
 
 **Úsalo bajo tu responsabilidad.** El servicio escribe en controles de hardware como root. No dejes los ventiladores por debajo de lo que tu equipo necesita.
 
+## Control de ventiladores en el kernel 7.3 o posterior
+
+El kernel 7.3 sustituyó `applesmc_t2` por los controladores `macsmc_*`. Leer sensores, vatios y batería funciona sin tocar nada, pero el controlador solo acepta escribir la velocidad de los ventiladores si su parámetro `fan_control` está activado, y el kernel lo marca como **inseguro** (el SMC no hace comprobaciones propias; esta app limita cada velocidad al mínimo y máximo que informa el controlador y fuerza el máximo a 95 °C). Hasta que lo actives, los ventiladores quedan en automático y el popup de Sensores muestra cómo hacerlo:
+
+```bash
+echo 1 | sudo tee /sys/module/macsmc_hwmon/parameters/fan_control
+```
+
+Dura hasta el próximo reinicio. Para que sea permanente, una opción es un archivo `/etc/modprobe.d/macsmc-fan.conf` con `options macsmc_hwmon fan_control=1` (puede hacer falta regenerar el initramfs). Ni el cambio en caliente ni el archivo permanente los ha probado aún el autor.
+
 ## Lo que se probó y lo que no
 
 Probado en el equipo de referencia (con la versión local anterior de este mismo código, antes del cambio de nombre):
@@ -99,6 +109,8 @@ Probado en el equipo de referencia (con la versión local anterior de este mismo
 - Porcentaje de batería: el `capacity` del kernel es relativo a la capacidad de *diseño* y marcaba 84 % con la batería llena; la app usa `charge_now / charge_full`.
 
 No probado, o no repetido tras los últimos cambios:
+
+- **Escrituras reales a los ventiladores en el kernel 7.3** (requiere `fan_control` activado y root). Se probó leer todo en el 7.3 y la lógica del servicio con escrituras simuladas; mover los ventiladores no.
 
 - **La versión 1.1.0 instalada desde su propio paquete.** Una compilación anterior del paquete renombrado (`monitor-t2` 1.0.0-1) sí se instaló y funcionó: el servicio `monitor-t2-fand` estaba activo y la app leía vatios reales de él. Los cambios de la 1.1.0 se ejecutaron después desde la carpeta del repositorio, no desde un paquete instalado. La migración de ajustes solo se probó con un directorio personal temporal.
 - El seguro de 95 °C tras corregirlo (una versión anterior volvía a automático y hacía que el modo «Frío» se apagara solo a los ~10 s).

@@ -6,7 +6,7 @@ Español: [README.es.md](README.es.md)
 
 > Independent project, written from scratch. It is inspired by the look of open-source macOS menu-bar monitors such as [Stats](https://github.com/exelban/stats) (MIT) but contains none of their code or artwork, and it is not affiliated with them.
 
-**Status: tested on one machine only** - MacBookPro16,1 (16" 2019), CachyOS x86_64, kernel `7.2.9-2-cachyos`, KDE Plasma 6.7 on Wayland, October 2026. Anything not verified is listed under [What was and was not tested](#what-was-and-was-not-tested).
+**Status: tested on one machine only** - MacBookPro16,1 (16" 2019), CachyOS x86_64, kernels `7.2.9-2-cachyos` and `7.3.0-4-cachyos`, KDE Plasma 6.7 on Wayland, October 2026. Anything not verified is listed under [What was and was not tested](#what-was-and-was-not-tested).
 
 ## What you get
 
@@ -30,7 +30,7 @@ Linux has no per-process power meter. The app shares out the measured CPU-packag
 
 ## Requirements
 
-- A Mac with the **T2 chip** and the t2linux kernel driver `applesmc_t2` loaded (it provides the fan, temperature and power files under `/sys/class/hwmon/*/device/`).
+- A Mac with the **T2 chip** and an Apple SMC driver in the kernel: `applesmc_t2` (t2linux kernels up to 7.2) or `macsmc_hwmon` (in the kernel itself since 7.3). Either one provides the fan, temperature and power files under `/sys/class/hwmon/`; the app detects which one you have.
 - **Arch Linux or a derivative** (the package is a `PKGBUILD`): CachyOS, EndeavourOS, Manjaro...
 - **KDE Plasma** on Wayland (tray icons use the StatusNotifierItem protocol; popups use `gtk-layer-shell`).
 - Dependencies installed by `makepkg`: `python`, `python-gobject`, `python-cairo`, `python-psutil`, `gtk3`, `gtk-layer-shell`, `systemd`.
@@ -40,7 +40,7 @@ Linux has no per-process power meter. The app shares out the measured CPU-packag
 | System | What to expect | Tested |
 | --- | --- | --- |
 | MacBookPro16,1 + CachyOS + KDE Wayland | Everything above | Yes |
-| Other T2 Macs (same `applesmc_t2` driver) | Probably everything; sensor names are written for the 16,1 and unknown keys show raw | No |
+| Other T2 Macs (same SMC drivers) | Probably everything; sensor names are written for the 16,1 and unknown keys show raw | No |
 | Intel Macs without T2 (mainline `applesmc`) | Same file names, so it may work | No |
 | Non-Apple PCs | The basic monitor (CPU, RAM, disk, network, battery, AMD GPU) would probably work, but the root service exits without the Apple SMC, so no fans and no watts | No |
 | GNOME | The tray needs an AppIndicator extension; popups are not anchored | No |
@@ -87,6 +87,16 @@ Fans, SMC power keys and RAPL energy counters need root, so a small systemd serv
 
 **Use at your own risk.** The service writes to hardware controls as root. Do not leave fans below what your machine needs.
 
+## Fan control on kernel 7.3 and later
+
+Kernel 7.3 replaced `applesmc_t2` with the `macsmc_*` drivers. Reading sensors, watts and the battery works out of the box, but the driver only accepts fan speed writes when its `fan_control` module parameter is on, and the kernel marks that parameter **unsafe** (the SMC does no sanity checks of its own; this app clamps every speed to the minimum and maximum the driver reports and forces maximum speed at 95 °C). Until you enable it, the fans stay automatic and the Sensors popup shows how:
+
+```bash
+echo 1 | sudo tee /sys/module/macsmc_hwmon/parameters/fan_control
+```
+
+That lasts until the next reboot. To keep it, one option is a file `/etc/modprobe.d/macsmc-fan.conf` containing `options macsmc_hwmon fan_control=1` (it may be necessary to rebuild the initramfs). Neither the runtime switch nor the persistent file has been tested by the author yet.
+
 ## What was and was not tested
 
 Tested on the reference machine (with the earlier local build of this same code, before the rename):
@@ -99,6 +109,8 @@ Tested on the reference machine (with the earlier local build of this same code,
 - Battery percentage: the kernel's `capacity` is relative to the *design* capacity and showed 84 % on a full battery; the app uses `charge_now / charge_full` instead.
 
 Not tested, or not re-checked after the last changes:
+
+- **Real fan writes on kernel 7.3** (needs `fan_control` on and root). Reading everything on 7.3 and the helper's logic with mocked writes were tested; moving the fans was not.
 
 - **Version 1.1.0 installed from its own package.** An earlier build of the renamed package (`monitor-t2` 1.0.0-1) was installed and ran: the service `monitor-t2-fand` was active and the app read real watts from it. The 1.1.0 changes were then run from the repository folder, not from an installed package. Config migration was only tested with a temporary home directory.
 - The 95 °C safeguard after it was fixed (an earlier version fell back to automatic, which made the "Cool" mode stop by itself after ~10 s).

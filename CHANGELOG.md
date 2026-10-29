@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.2.0 - 2026-10-29 - Kernel 7.3 support
+
+Linux kernel 7.3 replaced the `applesmc_t2` driver with the in-tree `macsmc_*` drivers. The files the app and its
+helper read changed, so after the kernel update the helper did not start (its start condition looked for
+`fan1_manual`), CPU Turbo, watts and fans stopped working, and the battery disappeared (it is no longer `BAT0`).
+
+### Fixed
+- **Both drivers are supported now.** `applesmc` / `applesmc_t2` (kernel up to 7.2) and `macsmc_hwmon` (7.3 and later) are detected automatically.
+- **Battery:** any power supply of type `Battery` is used (it is `macsmc-battery` on 7.3), the charger comes from the `Mains` supply, and the state "Not charging" on AC counts as fully charged. The health shows the driver's text ("Good") when there is no design capacity to compute a percentage.
+- **Temperatures, fans and watts** are read from `macsmc_hwmon`. On 7.3 the SMC power readings (system total, CPU package/cores/graphics, battery) need no root; the charger input comes from the `macsmc-ac` supply.
+- **The helper service always starts** (its start condition was removed): CPU Turbo and RAPL watts do not need the SMC.
+
+### Changed
+- **Fan control on kernel 7.3** writes `fan*_target` (a speed between min and max = manual, 0 = give it back to the firmware). The kernel driver only accepts this when its `fan_control` module parameter is on; the Sensors popup shows how to enable it when it is off. It is marked unsafe by the kernel (see the README).
+
+### Tested / not tested
+- Tested on the live kernel 7.3.0-4: sensor, fan, battery and watts readings, and the helper's logic with the file writes mocked.
+- **Not tested:** real fan writes with `fan_control` on (needs root and the kernel parameter), and the helper running as a service on 7.3.
+
 ## 1.1.0 - 2026-10-18 - Power consumption
 
 Everything in this release is about watts.

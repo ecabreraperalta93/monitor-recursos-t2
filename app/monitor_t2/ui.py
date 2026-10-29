@@ -527,7 +527,7 @@ class Battery(Module):
             self.kv.set(self.i_pw, f"{b['watts']:.2f} W")
             self.kv.set(self.i_v, f"{b['volt']:.2f} V")
             self.kv.set(self.i_a, f"{b['amps'] * 1000:.0f} mA")
-            self.kv.set(self.i_h, f"{b['health']:.0f}%" if b["health"] else "–")
+            self.kv.set(self.i_h, f"{b['health']:.0f}%" if b["health"] else (b.get("health_text") or "–"))
             self.kv.set(self.i_c, str(b["cycles"]) if b["cycles"] is not None else "–")
             self.kv.set(self.i_tmp, self.cfg.temp(b["temp"]) if b["temp"] else "–")
         self.redraw()
@@ -701,7 +701,11 @@ class Sensors(Module):
             if ui:
                 ui["rpm"].set_text(f"{f['rpm']} RPM")
         if self.built:
-            self.err.set_text(f"⚠ {self.app.fan_error}. ¿Está activo monitor-t2-fand?" if self.app.fan_error else "")
+            fe = self.app.fan_error
+            self.err.set_text("" if not fe else
+                              "⚠ El kernel tiene desactivado el control de ventiladores (macsmc_hwmon.fan_control). "
+                              "Para activarlo: echo 1 | sudo tee /sys/module/macsmc_hwmon/parameters/fan_control"
+                              if fe == "fan_control_off" else f"⚠ {fe}. ¿Está activo monitor-t2-fand?")
             for key, v in s["temps"]:
                 if key in self.rows:
                     kv, i = self.rows[key]
