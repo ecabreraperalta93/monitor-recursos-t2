@@ -15,6 +15,8 @@ import psutil
 HIST = 90
 FAND_SOCKET = "/run/monitor-t2/fand.sock"
 
+IGPU_NAMES = {"3e9b": "Intel UHD Graphics 630", "3e92": "Intel UHD Graphics 630", "9bc4": "Intel UHD Graphics"}
+
 SMC_NAMES = {
     "TC0P": "CPU proximidad", "TC0E": "CPU 0E", "TC0F": "CPU 0F", "TCXC": "CPU PECI",
     "TCMX": "CPU máximo", "TCSA": "CPU System Agent", "TCGC": "CPU gráficos",
@@ -134,7 +136,7 @@ class Sampler:
         self.lock = threading.Lock()
         self.snap = {}
         self.h = {k: deque([0.0] * HIST, maxlen=HIST) for k in (
-            "cpu", "cpu_user", "cpu_sys", "gpu", "ram", "down", "up", "disk_r", "disk_w", "cpu_temp", "power")}
+            "cpu", "cpu_user", "cpu_sys", "gpu", "igpu", "ram", "down", "up", "disk_r", "disk_w", "cpu_temp", "power")}
         self.smc, self.kind = find_smc()
         self._net = psutil.net_io_counters()
         self._dio = psutil.disk_io_counters()
@@ -144,6 +146,7 @@ class Sampler:
         self._procs = {}
         self.detail = False       # set by the UI while the Power popup is open (per-app GPU scan costs ~0.1 s)
         self._gpu_prev = (0.0, {})
+        self._rc6_prev = None
         psutil.cpu_percent(None)
         self.running = True
 
@@ -232,6 +235,27 @@ class Sampler:
                         "clock": None, "power": None}
             except Exception:
                 pass
+        return None
+
+    def _igpu(self, now):
+        """Intel integrated GPU (i915/xe). It has no gpu_busy_percent, so activity is the share of time the GT
+        was NOT in the RC6 power-saving state; frequency is the real (actual) one."""
+        for card in sorted(glob.glob("/sys/class/drm/card[0-9]")):
+            drv = os.path.basename(os.path.realpath(f"{card}/device/driver"))
+            if drv not in ("i915", "xe"):
+                continue
+            rc6 = rd_int(f"{card}/gt/gt0/rc6_residency_ms")
+            usage, prev = None, self._rc6_prev
+            if rc6 is not None:
+                if prev and now > prev[0] and rc6 >= prev[1]:
+                    usage = max(0.0, min(100.0, 100.0 * (1 - (rc6 - prev[1]) / 1000.0 / (now - prev[0]))))
+                self._rc6_prev = (now, rc6)
+            dev = (rd(f"{card}/device/device") or "").lower().replace("0x", "")
+            slot = next((l.split("=", 1)[1] for l in (rd(f"{card}/device/uevent") or "").splitlines()
+                         if l.startswith("PCI_SLOT_NAME=")), None)
+            return {"name": IGPU_NAMES.get(dev, "Intel Graphics"), "usage": usage, "pdev": slot,
+                    "clock": rd_int(f"{card}/gt_act_freq_mhz"), "clock_max": rd_int(f"{card}/gt_max_freq_mhz"),
+                    "power": None}
         return None
 
     def _battery(self):
@@ -330,6 +354,9 @@ class Sampler:
         gpu = self._gpu()
         bat = self._battery()
         power = self._power(gpu, bat, fand({"cmd": "power"}, timeout=0.8), self._smc_power(), self._ac()[1])
+        igpu = self._igpu(now)
+        if igpu:
+            igpu["power"] = power.get("cpu_igpu")
         power["apps"] = self._apps(power, gpu, cpu_groups, ncpu, now)
         disk = psutil.disk_usage("/")
         part = next((p for p in psutil.disk_partitions() if p.mountpoint == "/"), None)
@@ -341,13 +368,13 @@ class Sampler:
             "uptime": now - psutil.boot_time(),
             "top_cpu": [(n, v / ncpu) for n, v in procs_cpu[:5]], "top_mem": procs_mem[:5],
             "vm": vm, "sw": sw, "psi": self._psi(),
-            "gpu": gpu, "gpu_temp": td.get("TG0P"),
+            "gpu": gpu, "igpu": igpu, "gpu_temp": td.get("TG0P"),
             "disk": disk, "disk_name": (part.device if part else "/"), "disk_r": dr, "disk_w": dw,
             "down": down, "up": up, "net_total": tuple(self._net_total), "iface": iface, "ip": ip,
             "battery": bat, "power": power, "temps": temps, "fans": self._fans(), "turbo": turbo_state(),
         }
         for k, v in (("cpu", cpu), ("cpu_user", snap["cpu_user"]), ("cpu_sys", snap["cpu_sys"]),
-                     ("gpu", gpu["usage"] if gpu else 0), ("ram", vm.percent), ("down", down), ("up", up),
+                     ("gpu", gpu["usage"] if gpu else 0), ("igpu", (igpu or {}).get("usage") or 0), ("ram", vm.percent), ("down", down), ("up", up),
                      ("disk_r", dr), ("disk_w", dw), ("cpu_temp", cpu_temp or 0),
                      ("power", power["system"] or 0)):
             self.h[k].append(v)

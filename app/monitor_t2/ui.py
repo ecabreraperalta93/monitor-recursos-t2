@@ -298,6 +298,7 @@ class GPU(Module):
 
     def build(self):
         self.s = {}
+        self.sec("GPU dedicada")
         self.canvas(92, self.rings)
         self.sec("Historial")
         self.canvas(70, lambda cr, w, h: draw.chart(cr, w, h, [(self.sampler.h["gpu"], GREEN)], 100))
@@ -309,6 +310,34 @@ class GPU(Module):
         self.i_clk = self.kv.add("Frecuencia")
         self.i_pw = self.kv.add("Consumo")
         self.box.pack_start(self.kv, False, False, 0)
+        self.sec("GPU integrada")
+        self.canvas(92, self.rings_i)
+        self.sec("Historial")
+        self.canvas(70, lambda cr, w, h: draw.chart(cr, w, h, [(self.sampler.h["igpu"], BLUE)], 100))
+        self.sec("Detalles")
+        self.kvi = KV()
+        self.j_name = self.kvi.add("Modelo")
+        self.j_use = self.kvi.add("Actividad", BLUE)
+        self.j_clk = self.kvi.add("Frecuencia")
+        self.j_pw = self.kvi.add("Consumo")
+        self.box.pack_start(self.kvi, False, False, 0)
+        self.hint = lbl("Memoria compartida con la RAM. Actividad = tiempo fuera del reposo RC6.", "sub")
+        self.hint.set_line_wrap(True)
+        self.hint.set_max_width_chars(40)
+        self.box.pack_start(self.hint, False, False, 0)
+
+    def rings_i(self, cr, w, h):
+        g = self.s.get("igpu") if self.s else None
+        if not g:
+            draw.text(cr, "GPU integrada no detectada", w / 2, 46, 13, T["sub"], False, "c", "m")
+            return
+        u = g.get("usage") or 0
+        draw.ring(cr, w / 2, 44, 38, u / 100, BLUE, 8, f"{u:.0f}%", "Actividad", 20)
+        if g.get("clock") and g.get("clock_max"):
+            draw.ring(cr, w - 48, 46, 28, g["clock"] / g["clock_max"], TEAL, 6, f"{g['clock']:.0f}", "MHz", 13)
+        if g.get("power") is not None:
+            draw.ring(cr, 48, 46, 28, min(1.0, g["power"] / 15.0), ORANGE if g["power"] > 10 else GREEN, 6,
+                      f"{g['power']:.1f}", "W", 13)
 
     def rings(self, cr, w, h):
         s = self.s
@@ -332,11 +361,17 @@ class GPU(Module):
             self.kv.set(self.i_vram, f"{human(g['vram_used'])} / {human(g['vram_total'])}" if g.get("vram_total") else "–")
             self.kv.set(self.i_clk, f"{g['clock']:.0f} MHz" if g.get("clock") else "–")
             self.kv.set(self.i_pw, f"{g['power']:.1f} W" if g.get("power") else "–")
+        i = s.get("igpu")
+        if i:
+            self.kvi.set(self.j_name, i["name"])
+            self.kvi.set(self.j_use, f"{i['usage']:.0f}%" if i.get("usage") is not None else "–")
+            self.kvi.set(self.j_clk, f"{i['clock']} MHz" if i.get("clock") else "–")
+            self.kvi.set(self.j_pw, f"{i['power']:.1f} W" if i.get("power") is not None else "–")
         self.redraw()
 
     def tray(self, s):
-        g = s.get("gpu")
-        u = g["usage"] if g else 0
+        g, i = s.get("gpu"), s.get("igpu")
+        u = max(g["usage"] if g else 0, (i or {}).get("usage") or 0)
         return ("GPU", f"{u:.0f}%", u / 100, GREEN)
 
 

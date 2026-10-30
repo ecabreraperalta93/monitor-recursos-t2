@@ -13,7 +13,7 @@ English: [README.md](README.md)
 | Módulo | Muestra |
 | --- | --- |
 | CPU | anillos de uso, historial, reparto usuario/sistema, frecuencia, carga media, procesos principales, interruptor de CPU Turbo |
-| GPU | uso, VRAM, consumo (AMD con `amdgpu`; NVIDIA con `nvidia-smi`, sin probar) |
+| GPU | GPU dedicada (AMD con `amdgpu`; NVIDIA con `nvidia-smi`, sin probar): uso, VRAM, consumo; **y la GPU integrada Intel**: actividad, frecuencia, consumo |
 | RAM | uso, presión (PSI), caché, swap, procesos principales |
 | Disco | uso, velocidad de lectura/escritura e historial |
 | Red | bajada/subida e historial, interfaz, IP local |

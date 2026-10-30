@@ -13,7 +13,7 @@ Español: [README.es.md](README.es.md)
 | Module | Shows |
 | --- | --- |
 | CPU | usage rings, history, user/system split, frequency, load average, top processes, CPU Turbo switch |
-| GPU | usage, VRAM, power (AMD through `amdgpu`; NVIDIA through `nvidia-smi`, untested) |
+| GPU | dedicated GPU (AMD through `amdgpu`; NVIDIA through `nvidia-smi`, untested): usage, VRAM, power; **and the Intel integrated GPU**: activity, frequency, power |
 | RAM | usage, pressure (PSI), cache, swap, top processes |
 | Disk | usage, read/write rate and history |
 | Network | download/upload and history, interface, local IP |

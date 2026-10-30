@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.3.0 - 2026-10-30 - Integrated GPU
+
+### Added
+- **Intel integrated GPU in the GPU popup**, in its own section below the dedicated one: activity ring, history chart, model, frequency (actual and maximum) and power. On Macs with two GPUs you now see both. The tray icon shows the busier of the two.
+- Intel (`i915`/`xe`) exposes no `gpu_busy_percent`, so "activity" is the share of time the GPU was **not** in the RC6 power-saving state. It tells you whether the GPU is awake and working, not how full its engines are; the popup says so.
+
+### Tested / not tested
+- Tested on the reference machine (UHD Graphics 630 + Radeon RX 5500M, kernel 7.3.0-4): readings and the popup rendered offscreen and running live.
+- Not tested: other Intel generations, the `xe` driver, machines without a dedicated GPU.
+
 ## 1.2.0 - 2026-10-29 - Kernel 7.3 support
 
 Linux kernel 7.3 replaced the `applesmc_t2` driver with the in-tree `macsmc_*` drivers. The files the app and its
