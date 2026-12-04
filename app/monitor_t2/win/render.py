@@ -160,7 +160,7 @@ class Page:
 
     def toplist(self, rows):
         for name, value in rows:
-            self.text(self.PAD, self.y + 10, name[:26], 12, v="m")
+            self.text(self.PAD, self.y + 10, (name or "?")[:26], 12, v="m")
             self.text(WIDTH - self.PAD, self.y + 10, value, 12, self.t["sub"], h="r", v="m")
             self.y += 20
 

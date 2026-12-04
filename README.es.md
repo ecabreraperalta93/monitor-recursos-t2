@@ -28,6 +28,25 @@ Modos de ventilador, independientes por ventilador: **Automático** (firmware), 
 
 Linux no tiene un medidor de consumo por proceso. La app reparte los vatios medidos del procesador entre las aplicaciones según su uso de CPU, y los de la GPU según su uso de GPU (se lee de `/proc/<pid>/fdinfo`, solo de tus procesos). El consumo en reposo se reparte entre las aplicaciones activas, así que una cuota exagera lo que cuesta una app sobre un equipo en reposo; lo que no es CPU ni GPU (pantalla, SSD, ventiladores) no se asigna a nadie.
 
+## Windows
+
+Hay una versión para Windows del monitor: la misma idea de un icono de bandeja por módulo con un popup al hacer clic, para cualquier PC con Windows 10/11 (no hace falta hardware de Apple). Es una interfaz aparte (`app/monitor_t2/win/`, iconos con `pystray`, popups dibujados con Pillow y mostrados con Tk) que comparte la capa de datos con la app de Linux.
+
+**Instalación:** descarga `MonitorDeRecursos.exe` de la [última versión](https://github.com/ecabreraperalta93/monitor-recursos-t2/releases/latest) y ejecútalo. No hay instalador: es un único archivo portátil. El menú del icono (clic derecho) tiene «Iniciar con Windows» para arrancarlo con la sesión. Los ajustes están en `%APPDATA%\monitor-t2\config.json` y el registro en `%APPDATA%\monitor-t2\monitor-t2.log`.
+
+- **El archivo no está firmado**, así que Windows SmartScreen muestra «Windows protegió su PC» la primera vez (Más información > Ejecutar de todas formas), y algunos antivirus marcan los ejecutables de PyInstaller sin firmar. Si prefieres, ejecútalo desde el código: instala Python 3.12 o superior, `pip install psutil Pillow pystray` y, desde la carpeta `app`, `python -m monitor_t2.win`.
+- **Windows 11 esconde los iconos nuevos** en el desbordamiento «^»: arrástralos a la barra de tareas para que se vean siempre. Clic derecho > «Módulos en la barra» elige qué módulos tienen icono.
+
+| Módulo | En Windows |
+| --- | --- |
+| CPU | uso, historial, reparto usuario/sistema, frecuencia, tiempo activo, procesos principales |
+| GPU | uso del adaptador más activo (contadores de rendimiento de Windows) y su memoria en uso; NVIDIA con `nvidia-smi` si está |
+| RAM, Disco, Red | como en Linux (el swap es el archivo de paginación) |
+| Batería | porcentaje, tiempo restante, potencia de carga/descarga, voltaje, salud y ciclos si el firmware los informa (WMI) |
+| Reloj | hora y fecha |
+
+**No disponible en Windows:** control de ventiladores, temperaturas, el interruptor de CPU Turbo y el módulo de vatios (vatios por aplicación). Windows no tiene una interfaz genérica para eso; haría falta un controlador como LibreHardwareMonitor, que este proyecto no usa.
+
 ## Requisitos
 
 - Un Mac con **chip T2** y un controlador del SMC de Apple en el kernel: `applesmc_t2` (kernels de t2linux hasta el 7.2) o `macsmc_hwmon` (incluido en el propio kernel desde el 7.3). Cualquiera de los dos da los archivos de ventiladores, temperaturas y potencia en `/sys/class/hwmon/`; la app detecta cuál tienes.
@@ -42,7 +61,8 @@ Linux no tiene un medidor de consumo por proceso. La app reparte los vatios medi
 | MacBookPro16,1 + CachyOS + KDE Wayland | Todo lo anterior | Sí |
 | Otros Mac con T2 (mismos controladores del SMC) | Probablemente todo; los nombres de sensores están escritos para el 16,1 y las claves desconocidas salen sin traducir | No |
 | Mac Intel sin T2 (`applesmc` estándar) | Mismos nombres de archivo, así que podría funcionar | No |
-| PC que no son Apple | El monitor básico (CPU, RAM, disco, red, batería, GPU AMD) probablemente funcione, pero el servicio root se cierra sin el SMC de Apple: sin ventiladores ni vatios | No |
+| PC que no son Apple, con Linux | El monitor básico (CPU, RAM, disco, red, batería, GPU AMD) probablemente funcione; sin el SMC de Apple no hay ventiladores ni vatios | No |
+| Windows 10/11, cualquier hardware | Ver [Windows](#windows): CPU, GPU, RAM, disco, red, batería, reloj | En parte (ver abajo) |
 | GNOME | La bandeja necesita una extensión AppIndicator; los popups no se anclan | No |
 | Apple Silicon (Asahi) | No soportado | No |
 
@@ -107,6 +127,8 @@ Probado en el equipo de referencia (con la versión local anterior de este mismo
 - Lecturas reales con el servicio: potencia del sistema desde el SMC `PSTR` (unos 32 W), paquete de CPU desde `PCPT`, RAPL package/core/uncore/dram, potencia de la GPU dedicada desde `amdgpu`.
 - Vatios por aplicación con esas lecturas reales, usando un proceso de prueba que consume CPU.
 - Porcentaje de batería: el `capacity` del kernel es relativo a la capacidad de *diseño* y marcaba 84 % con la batería llena; la app usa `charge_now / charge_full`.
+
+La versión de Windows, probada en un ejecutor de Windows de GitHub Actions (una máquina virtual sin batería ni GPU): las lecturas, el dibujo de todos los popups e iconos, la apertura de un popup junto a la barra de tareas (captura revisada a ojo), la creación de los iconos de bandeja y el arranque del `.exe` empaquetado. **No probado en hardware Windows real:** los lectores de batería y de GPU (solo su análisis con datos de ejemplo), cómo se ven los iconos en una barra de tareas real, varios monitores, el escalado de alta densidad, Windows 10, el interruptor «Iniciar con Windows» y el tema claro.
 
 No probado, o no repetido tras los últimos cambios:
 

@@ -353,7 +353,7 @@ class Sampler:
         for p in psutil.process_iter(["pid", "name", "cpu_percent", "memory_info"]):
             try:
                 i = p.info
-                if IS_WIN and i["pid"] == 0:  # "System Idle Process" reports the idle time as CPU use
+                if IS_WIN and (i["pid"] == 0 or not i["name"]):  # "System Idle Process" reports idle time as CPU use
                     continue
                 procs_cpu.append((i["name"], i["cpu_percent"] or 0.0))
                 procs_mem.append((i["name"], i["memory_info"].rss if i["memory_info"] else 0))

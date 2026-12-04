@@ -27,6 +27,10 @@ The idea was to get the look and the information of an open-source macOS menu-ba
 - **Watts per application.** There is no per-process power meter. The whole CPU-package wattage is shared out by each application's share of CPU time (a first version multiplied by utilization and left almost every app below the 0.05 W display threshold at idle); GPU watts by per-process engine time from `/proc/<pid>/fdinfo` (DRM clients, own processes only). The fdinfo scan costs about 0.1 s, so it only runs while the "Consumo" popup is open.
 - **SMC power keys** (`PSTR` system total, `PDTR` charger input, `PCPT` CPU package, `PCPC` cores, `PCPG` integrated graphics, `PPBR` battery) were read on this machine and gave plausible values (system about 32 W at light load). Other models may expose different keys.
 
+## The Windows front end
+
+The Linux popups are GTK/cairo, which is awkward to ship on Windows, so the Windows build draws with Pillow instead: `win/render.py` lays out each popup as an image (rings, charts, rows), `win/shell.py` shows it in a borderless Tk window next to the taskbar and keeps one `pystray` tray icon per module. Tk stays in the main thread; the tray threads only post commands to a queue. Battery details and GPU load come from one persistent PowerShell process reading WMI (starting a PowerShell per sample would cost more CPU than the monitor). Because there was no Windows machine to hand, it is built and checked by a GitHub Actions workflow on a Windows runner, which also uploads screenshots of the result.
+
 ## Traps found on KDE Plasma + Wayland
 
 - `AppIndicator3` only gives a menu, not a left-click event. The tray icons are implemented directly with the `StatusNotifierItem` D-Bus protocol.

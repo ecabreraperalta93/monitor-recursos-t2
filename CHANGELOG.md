@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.4.0 - 2026-12-04 - Windows
+
+### Added
+- **Windows build** (`MonitorDeRecursos.exe`, one portable file attached to the release): one tray icon per module (CPU, GPU, RAM, disk, network, battery, clock) and a popup on click, drawn like the Linux popups. Right-click menu: modules in the bar, theme, start with Windows. See the README.
+- GitHub Actions workflow that, on a Windows runner, runs a self-test, opens a popup and takes a screenshot, builds the `.exe` with PyInstaller, launches it, and attaches it to the release when a `v*` tag is pushed.
+
+### Changed
+- The data layer (`data.py`) now runs on Windows: Windows has no `os.getloadavg`, `socket.AF_UNIX` or `nice`/`irq` CPU times, the root disk is the system drive, the "System Idle Process" is skipped, and virtual network adapters are ignored. Linux behaviour is unchanged.
+- New `monitor_t2/winsys.py`: battery details and GPU load/memory through WMI, from one persistent PowerShell process.
+
+### Not available on Windows
+Fan control, temperatures, CPU Turbo and the watts module (no generic Windows interface; see the README).
+
+### Tested / not tested
+- Tested on a GitHub Actions Windows runner (no battery, no GPU): reads, drawing, popup placement, tray icon creation, the packaged `.exe`. The Linux app was checked on the reference machine.
+- **Not tested on real Windows hardware:** the battery and GPU readers (parsing only), the look of the tray icons on a real taskbar, several monitors, high DPI, Windows 10, start with Windows.
+
 ## 1.3.0 - 2026-10-30 - Integrated GPU
 
 ### Added
