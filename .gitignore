@@ -6,3 +6,8 @@
 # Python
 __pycache__/
 *.pyc
+/out/
+/dist/
+/build/
+*.spec
+*.ico

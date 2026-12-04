@@ -1,0 +1,67 @@
+name: Windows
+
+on:
+  push:
+    branches: [main, windows]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      PYTHONPATH: app
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: windows/requirements.txt
+
+      - run: python -m pip install -r windows/requirements.txt
+
+      - name: Self-test (read the machine, draw every popup and tray icon)
+        run: python -m monitor_t2.win --selftest out/selftest
+
+      - name: GUI smoke test (open a popup and take a screenshot)
+        continue-on-error: true
+        run: python -m monitor_t2.win --smoke out/smoke
+
+      - name: Make the .ico
+        run: python -c "from PIL import Image; Image.open('assets/monitor-t2.png').convert('RGBA').save('windows/monitor-t2.ico', sizes=[(16,16),(32,32),(48,48),(64,64),(128,128),(256,256)])"
+
+      - name: Build the .exe
+        run: >
+          pyinstaller --noconfirm --onefile --windowed --name MonitorDeRecursos
+          --icon windows/monitor-t2.ico --paths app --hidden-import pystray._win32
+          windows/launcher.py
+
+      - name: Smoke test of the packaged .exe
+        continue-on-error: true
+        run: |
+          Start-Process -Wait -FilePath dist\MonitorDeRecursos.exe -ArgumentList "--smoke","out\exe-smoke"
+          if (!(Test-Path out\exe-smoke\screen.png)) { throw "the packaged app did not produce a screenshot" }
+          Get-Content "$env:APPDATA\monitor-t2\monitor-t2.log" -ErrorAction SilentlyContinue
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-test-output
+          path: out
+          if-no-files-found: warn
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MonitorDeRecursos-exe
+          path: dist/MonitorDeRecursos.exe
+
+      - name: Attach the .exe to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: gh release upload "${{ github.ref_name }}" dist/MonitorDeRecursos.exe --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}

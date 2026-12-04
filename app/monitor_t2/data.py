@@ -1,4 +1,4 @@
-"""Data layer: reads /proc, /sys and psutil. Equivalent of the Readers in Stats' modules."""
+"""Data layer: reads /proc, /sys and psutil (Linux), plus a few best-effort readers for Windows (see winsys)."""
 import glob
 import json
 import os
@@ -6,12 +6,17 @@ import re
 import shutil
 import socket
 import subprocess
+import sys
 import threading
 import time
 from collections import deque
 
 import psutil
 
+from . import winsys
+
+IS_WIN = sys.platform == "win32"
+ROOT = (os.environ.get("SystemDrive", "C:") + "\\") if IS_WIN else "/"
 HIST = 90
 FAND_SOCKET = "/run/monitor-t2/fand.sock"
 
@@ -114,6 +119,8 @@ def turbo_state():
 
 def fand(request, timeout=1.5):
     """Send a request to the privileged fan daemon. Returns dict or None."""
+    if IS_WIN or not hasattr(socket, "AF_UNIX"):
+        return None
     try:
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         s.settimeout(timeout)
@@ -214,6 +221,8 @@ class Sampler:
         return out
 
     def _gpu(self):
+        if IS_WIN:
+            return self._nvidia() or winsys.gpu()
         for card in sorted(glob.glob("/sys/class/drm/card[0-9]/device")):
             busy = rd(f"{card}/gpu_busy_percent")
             if busy is not None:
@@ -226,10 +235,15 @@ class Sampler:
                         if glob.glob(f"{card}/hwmon/hwmon*/freq1_input") else None,
                         "power": (rd_int(glob.glob(f"{card}/hwmon/hwmon*/power1_average")[0], 0) / 1e6)
                         if glob.glob(f"{card}/hwmon/hwmon*/power1_average") else None}
+        return self._nvidia()
+
+    @staticmethod
+    def _nvidia():
         if shutil.which("nvidia-smi"):
             try:
                 o = subprocess.run(["nvidia-smi", "--query-gpu=name,utilization.gpu,memory.used,memory.total",
-                                    "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=2).stdout
+                                    "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=2,
+                                   creationflags=winsys.NO_WINDOW).stdout
                 n, u, mu, mt = [x.strip() for x in o.splitlines()[0].split(",")]
                 return {"name": n, "usage": float(u), "vram_used": int(mu) << 20, "vram_total": int(mt) << 20,
                         "clock": None, "power": None}
@@ -240,6 +254,8 @@ class Sampler:
     def _igpu(self, now):
         """Intel integrated GPU (i915/xe). It has no gpu_busy_percent, so activity is the share of time the GT
         was NOT in the RC6 power-saving state; frequency is the real (actual) one."""
+        if IS_WIN:
+            return None
         for card in sorted(glob.glob("/sys/class/drm/card[0-9]")):
             drv = os.path.basename(os.path.realpath(f"{card}/device/driver"))
             if drv not in ("i915", "xe"):
@@ -259,6 +275,8 @@ class Sampler:
         return None
 
     def _battery(self):
+        if IS_WIN:
+            return winsys.battery()
         base = next(iter(supplies("Battery")), None) or next(iter(glob.glob("/sys/class/power_supply/BAT*")), None)
         if not base:
             return None
@@ -295,7 +313,8 @@ class Sampler:
         best, bestv = None, -1
         pern = psutil.net_io_counters(pernic=True)
         for n, st in stats.items():
-            if n == "lo" or not st.isup or n.startswith(("docker", "veth", "br-", "virbr")):
+            if n == "lo" or not st.isup or n.startswith(("docker", "veth", "br-", "virbr")) or (
+                    IS_WIN and winsys.virtual_iface(n)):
                 continue
             v = pern[n].bytes_recv + pern[n].bytes_sent if n in pern else 0
             if v > bestv:
@@ -331,9 +350,11 @@ class Sampler:
                     cpu_temp = (rd_int(f"{h}/temp1_input", 0) or 0) / 1000.0
 
         procs_cpu, procs_mem = [], []
-        for p in psutil.process_iter(["name", "cpu_percent", "memory_info"]):
+        for p in psutil.process_iter(["pid", "name", "cpu_percent", "memory_info"]):
             try:
                 i = p.info
+                if IS_WIN and i["pid"] == 0:  # "System Idle Process" reports the idle time as CPU use
+                    continue
                 procs_cpu.append((i["name"], i["cpu_percent"] or 0.0))
                 procs_mem.append((i["name"], i["memory_info"].rss if i["memory_info"] else 0))
             except psutil.Error:
@@ -358,18 +379,19 @@ class Sampler:
         if igpu:
             igpu["power"] = power.get("cpu_igpu")
         power["apps"] = self._apps(power, gpu, cpu_groups, ncpu, now)
-        disk = psutil.disk_usage("/")
-        part = next((p for p in psutil.disk_partitions() if p.mountpoint == "/"), None)
+        disk = psutil.disk_usage(ROOT)
+        part = next((p for p in psutil.disk_partitions() if p.mountpoint == ROOT), None)
 
         snap = {
-            "cpu": cpu, "cpu_user": cpu_t.user + cpu_t.nice, "cpu_sys": cpu_t.system + cpu_t.irq + cpu_t.softirq,
+            "cpu": cpu, "cpu_user": cpu_t.user + getattr(cpu_t, "nice", 0.0),
+            "cpu_sys": cpu_t.system + sum(getattr(cpu_t, a, 0.0) for a in ("irq", "softirq", "interrupt", "dpc")),
             "cpu_idle": cpu_t.idle, "per": per, "freq": freq.current if freq else None, "ncpu": ncpu,
-            "phys": psutil.cpu_count(logical=False), "load": os.getloadavg(), "cpu_temp": cpu_temp,
+            "phys": psutil.cpu_count(logical=False), "load": psutil.getloadavg(), "cpu_temp": cpu_temp,
             "uptime": now - psutil.boot_time(),
             "top_cpu": [(n, v / ncpu) for n, v in procs_cpu[:5]], "top_mem": procs_mem[:5],
             "vm": vm, "sw": sw, "psi": self._psi(),
             "gpu": gpu, "igpu": igpu, "gpu_temp": td.get("TG0P"),
-            "disk": disk, "disk_name": (part.device if part else "/"), "disk_r": dr, "disk_w": dw,
+            "disk": disk, "disk_name": (part.device if part else ROOT), "disk_r": dr, "disk_w": dw,
             "down": down, "up": up, "net_total": tuple(self._net_total), "iface": iface, "ip": ip,
             "battery": bat, "power": power, "temps": temps, "fans": self._fans(), "turbo": turbo_state(),
         }
@@ -410,6 +432,8 @@ class Sampler:
     def _gpu_procs(self, now):
         """Busy fraction per (GPU pci address, process name) from /proc/<pid>/fdinfo (own processes only)."""
         cur, names = {}, {}
+        if IS_WIN:
+            return {}
         for pid in os.listdir("/proc"):
             if not pid.isdigit():
                 continue

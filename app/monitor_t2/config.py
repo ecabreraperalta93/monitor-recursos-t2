@@ -2,8 +2,11 @@ import copy
 import json
 import os
 import shutil
+import sys
 
-DIR = os.path.expanduser("~/.config/monitor-t2")
+IS_WIN = sys.platform == "win32"
+DIR = (os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "monitor-t2") if IS_WIN
+       else os.path.expanduser("~/.config/monitor-t2"))
 PATH = DIR + "/config.json"
 AUTOSTART = os.path.expanduser("~/.config/autostart/monitor-t2.desktop")
 
@@ -60,10 +63,40 @@ class Config:
         return (f"{c * 9 / 5 + 32:.0f}°F" if self.d["fahrenheit"] else f"{c:.0f}°C")
 
     # launch at login
+    RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+
+    @staticmethod
+    def _win_command():
+        if getattr(sys, "frozen", False):
+            return f'"{sys.executable}"'
+        py = sys.executable
+        if py.lower().endswith("python.exe"):  # no console window at login
+            py = py[:-10] + "pythonw.exe"
+        return f'"{py}" -m monitor_t2.win'
+
     def autostart(self):
+        if IS_WIN:
+            import winreg
+            try:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, self.RUN_KEY) as k:
+                    winreg.QueryValueEx(k, "MonitorDeRecursos")
+                return True
+            except OSError:
+                return False
         return os.path.exists(AUTOSTART)
 
     def set_autostart(self, on):
+        if IS_WIN:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, self.RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
+                if on:
+                    winreg.SetValueEx(k, "MonitorDeRecursos", 0, winreg.REG_SZ, self._win_command())
+                else:
+                    try:
+                        winreg.DeleteValue(k, "MonitorDeRecursos")
+                    except OSError:
+                        pass
+            return
         if on:
             os.makedirs(os.path.dirname(AUTOSTART), exist_ok=True)
             with open(AUTOSTART, "w") as f:
