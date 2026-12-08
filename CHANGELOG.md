@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.5.0 - 2026-12-08 - Two GPU bars in the tray
+
+### Changed
+- On machines with two GPUs, the Linux GPU tray icon now has two bars: integrated (blue) on top, dedicated (green) below. The number is still the higher of the two. With only an integrated GPU the bar is blue.
+- The Windows build is unchanged apart from the version.
+
 ## 1.4.0 - 2026-12-04 - Windows
 
 ### Added

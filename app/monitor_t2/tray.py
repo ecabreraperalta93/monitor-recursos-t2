@@ -41,13 +41,18 @@ def render(label, value, frac, color):
             draw.text(cr, label, SIZE / 2, 9, 17, draw.T["sub"], True, "c", "m")
         size = 30 if len(value) <= 3 else 25 if len(value) <= 4 else 20
         draw.text(cr, value, SIZE / 2, 33 if label else 30, size, fg, True, "c", "m")
-        draw.rounded(cr, 4, 52, SIZE - 8, 7, 3.5)
-        draw.rgba(cr, draw.T["track"])
-        cr.fill()
-        if frac > 0:
-            draw.rounded(cr, 4, 52, max(7, (SIZE - 8) * min(1.0, frac)), 7, 3.5)
-            draw.rgba(cr, color)
+        # frac is a number (one bar) or a list of (fraction, color) pairs, stacked from top to bottom
+        bars = frac if isinstance(frac, list) else [(frac, color)]
+        y, h = (52, 7) if len(bars) == 1 else (47, 7)
+        for f, c in bars:
+            draw.rounded(cr, 4, y, SIZE - 8, h, h / 2)
+            draw.rgba(cr, draw.T["track"])
             cr.fill()
+            if f > 0:
+                draw.rounded(cr, 4, y, max(h, (SIZE - 8) * min(1.0, f)), h, h / 2)
+                draw.rgba(cr, c)
+                cr.fill()
+            y += h + 3
     surf.flush()
     d = surf.get_data()
     out = bytearray(len(d))
@@ -126,7 +131,8 @@ class Item:
         self.pixvar = GLib.Variant.new_array(GLib.VariantType("(iiay)"), [tup])
 
     def set(self, label, value, frac, color, tip=""):
-        key = (label, value, round(frac * 50), tuple(color), tip)  # skip redraws when nothing visible changed
+        bars = frac if isinstance(frac, list) else [(frac, color)]
+        key = (label, value, tuple((round(f * 50), tuple(c)) for f, c in bars), tip)  # skip redraws when nothing visible changed
         if key == self.key:
             return
         self.key = key

@@ -371,8 +371,11 @@ class GPU(Module):
 
     def tray(self, s):
         g, i = s.get("gpu"), s.get("igpu")
-        u = max(g["usage"] if g else 0, (i or {}).get("usage") or 0)
-        return ("GPU", f"{u:.0f}%", u / 100, GREEN)
+        d, n = (g or {}).get("usage") or 0, (i or {}).get("usage") or 0
+        u = max(d, n)
+        if g and i:  # two bars: integrated (blue) on top, dedicated (green) below
+            return ("GPU", f"{u:.0f}%", [(n / 100, BLUE), (d / 100, GREEN)], GREEN)
+        return ("GPU", f"{u:.0f}%", u / 100, BLUE if i else GREEN)
 
 
 class RAM(Module):
